@@ -42,9 +42,10 @@ svg text { fill: var(--muted); font-size: 11px; }
   <form class="login" id="login" hidden>
     <h1>Memora · Dashboard</h1>
     <p class="muted">Escribe la clave del dashboard (la que guardaste como STATS_KEY en Supabase). Se queda solo en este navegador.</p>
-    <input id="key" type="password" autocomplete="current-password" placeholder="Clave" required>
+    <input id="key" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Clave" required>
+    <label class="muted"><input type="checkbox" id="show"> Mostrar clave</label>
     <button type="submit">Entrar</button>
-    <p class="error" id="loginError" hidden>Clave incorrecta.</p>
+    <p class="error" id="loginError" hidden></p>
   </form>
 
   <section id="app" hidden>
@@ -75,14 +76,22 @@ let days = 7;
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n ?? 0).toLocaleString("es-CO");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-function getKey() { try { return localStorage.getItem("memoraStatsKey"); } catch { return null; } }
-function setKey(k) { try { k ? localStorage.setItem("memoraStatsKey", k) : localStorage.removeItem("memoraStatsKey"); } catch {} }
+// Kept in memory too, in case the browser blocks localStorage (private mode).
+let memoryKey = null;
+function getKey() { try { return localStorage.getItem("memoraStatsKey") ?? memoryKey; } catch { return memoryKey; } }
+function setKey(k) { memoryKey = k; try { k ? localStorage.setItem("memoraStatsKey", k) : localStorage.removeItem("memoraStatsKey"); } catch {} }
+function showError(text) { $("loginError").textContent = text; $("loginError").hidden = !text; }
 
 async function load() {
   const key = getKey();
   if (!key) { $("login").hidden = false; $("app").hidden = true; return; }
-  const response = await fetch(`${URL_STATS}?days=${days}`, { headers: { "x-stats-key": key } }).catch(() => null);
-  if (!response || response.status === 401) { setKey(null); $("loginError").hidden = !response; $("login").hidden = false; $("app").hidden = true; return; }
+  const response = await fetch(`${URL_STATS}?days=${days}`, { headers: { "x-stats-key": key }, cache: "no-store" }).catch((e) => e);
+  if (!(response instanceof Response) || !response.ok) {
+    const why = response instanceof Response
+      ? (response.status === 401 ? `Clave incorrecta (escribiste ${key.length} caracteres).` : `El servidor respondió ${response.status}.`)
+      : `No se pudo conectar: ${response}`;
+    setKey(null); showError(why); $("login").hidden = false; $("app").hidden = true; return;
+  }
   const s = await response.json();
   $("login").hidden = true; $("app").hidden = false;
   $("updated").textContent = `Actualizado ${new Date(s.generatedAt).toLocaleString("es-CO")}`;
@@ -118,7 +127,8 @@ function drawChart(points) {
   $("chart").innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Personas activas por día"><text x="${pad}" y="14">máx ${max}</text>${bars}</svg>`;
 }
 
-$("login").addEventListener("submit", (e) => { e.preventDefault(); setKey($("key").value.trim()); $("loginError").hidden = true; load(); });
+$("login").addEventListener("submit", (e) => { e.preventDefault(); setKey($("key").value.trim()); showError(""); load(); });
+$("show").addEventListener("change", (e) => { $("key").type = e.target.checked ? "text" : "password"; });
 $("logout").addEventListener("click", () => { setKey(null); load(); });
 $("range").addEventListener("click", (e) => {
   const d = Number(e.target.dataset?.days); if (!d) return;
