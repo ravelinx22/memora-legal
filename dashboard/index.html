@@ -117,18 +117,45 @@ async function load() {
     ...(s.versions || []).map((v) => `<div>Versión ${esc(v.version)}<span>${fmt(v.installs)}</span></div>`)].join("") || '<p class="muted">Sin datos todavía.</p>';
 }
 
-function drawChart(points) {
+// One entry per day of the range, so days without anyone show as 0 instead of disappearing.
+function fillDays(points) {
+  if (!points.length) return [];
+  const byDay = new Map(points.map((p) => [p.day, p.installs]));
+  const end = new Date(); const out = [];
+  const first = new Date(points[0].day + "T12:00:00");
+  const start = new Date(Math.min(first, end - (days - 1) * 864e5));
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    const key = d.toISOString().slice(0, 10);
+    out.push({ day: key, installs: byDay.get(key) ?? 0 });
+  }
+  return out;
+}
+
+function drawChart(raw) {
+  const points = fillDays(raw);
   if (!points.length) { $("chart").innerHTML = '<p class="muted">Sin datos todavía.</p>'; return; }
-  const w = 1000, h = 180, pad = 24, max = Math.max(...points.map((p) => p.installs), 1);
+  const dayLabel = (p, opts) => new Date(p.day + "T12:00:00").toLocaleDateString("es-CO", opts);
+  const w = 1000, h = 210, top = 26, bottom = 26, pad = 8, max = Math.max(...points.map((p) => p.installs), 1);
   const bw = (w - pad * 2) / points.length;
+  const showValues = points.length <= 31;
   const bars = points.map((p, i) => {
-    const bh = (p.installs / max) * (h - pad * 2);
-    const x = pad + i * bw + bw * 0.15, y = h - pad - bh;
-    const label = new Date(p.day + "T12:00:00").toLocaleDateString("es-CO", { day: "numeric", month: "short" });
-    return `<rect x="${x}" y="${y}" width="${bw * 0.7}" height="${bh}" rx="3" fill="#f4a43c"><title>${label}: ${p.installs}</title></rect>` +
-      (points.length <= 31 && (i % Math.ceil(points.length / 10) === 0) ? `<text x="${x}" y="${h - 6}">${label}</text>` : "");
+    const bh = (p.installs / max) * (h - top - bottom);
+    const x = pad + i * bw + bw * 0.15, y = h - bottom - bh, cx = x + bw * 0.35;
+    const label = dayLabel(p, { day: "numeric", month: "short" });
+    return `<rect x="${x}" y="${y}" width="${bw * 0.7}" height="${Math.max(bh, 1)}" rx="3" fill="#f4a43c"><title>${label}: ${p.installs} personas</title></rect>` +
+      (showValues ? `<text x="${cx}" y="${y - 6}" text-anchor="middle" style="fill:var(--fg);font-size:12px">${p.installs}</text>` : "") +
+      (i % Math.ceil(points.length / 10) === 0 ? `<text x="${cx}" y="${h - 6}" text-anchor="middle">${label}</text>` : "");
   }).join("");
-  $("chart").innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Personas activas por día"><text x="${pad}" y="14">máx ${max}</text>${bars}</svg>`;
+  const total = points.reduce((a, p) => a + p.installs, 0);
+  const avg = (total / points.length).toFixed(1).replace(".", ",");
+  const best = points.reduce((a, p) => (p.installs > a.installs ? p : a));
+  const today = points[points.length - 1];
+  const rows = [...points].reverse().map((p) =>
+    `<div>${esc(dayLabel(p, { weekday: "long", day: "numeric", month: "long" }))}<span>${fmt(p.installs)}</span></div>`).join("");
+  $("chart").innerHTML =
+    `<p class="muted" style="margin:0 0 8px">Hoy: <b style="color:var(--fg)">${fmt(today.installs)}</b> · Promedio: <b style="color:var(--fg)">${avg}</b> por día · Mejor día: <b style="color:var(--fg)">${fmt(best.installs)}</b> (${esc(dayLabel(best, { day: "numeric", month: "short" }))})</p>` +
+    `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Personas activas por día">${bars}</svg>` +
+    `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Ver día por día</summary><div class="rows" style="margin-top:6px">${rows}</div></details>`;
 }
 
 $("login").addEventListener("submit", (e) => { e.preventDefault(); setKey($("key").value.trim()); showError(""); load(); });
