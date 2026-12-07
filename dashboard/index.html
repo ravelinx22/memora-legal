@@ -95,7 +95,7 @@ async function load() {
   }
   const s = await response.json();
   $("login").hidden = true; $("app").hidden = false;
-  $("updated").textContent = `Actualizado ${new Date(s.generatedAt).toLocaleString("es-CO")}`;
+  $("updated").textContent = `Actualizado ${new Date(s.generatedAt).toLocaleString("es-CO", { timeZone: "America/Bogota" })} (hora de Bogotá)`;
   const kpi = (n, label) => `<div class="kpi"><b>${fmt(n)}</b><span>${label}</span></div>`;
   $("kpis").innerHTML = [
     kpi(s.active_installs, "Personas activas"), kpi(s.photos, "Fotos tomadas"), kpi(s.videos, "Videos"),
@@ -112,19 +112,20 @@ async function load() {
     : (s.sentry.map((i) => `<div><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.title)}</a><span>${fmt(i.count)}×</span></div>`).join("") || '<p class="muted">Sin errores sin resolver. 🎉</p>');
   $("feedback").innerHTML = s.feedback === null || s.feedback === undefined
     ? '<p class="muted">Se ven aquí cuando SENTRY_TOKEN está en Supabase.</p>'
-    : (s.feedback.map((f) => `<div><span style="color:var(--fg)"><a href="${esc(f.link)}" target="_blank" rel="noopener">${esc(f.message)}</a><br><small class="muted">${esc(f.name ?? "Invitado")}${f.email ? " · " + esc(f.email) : ""} · ${new Date(f.lastSeen).toLocaleDateString("es-CO")}</small></span></div>`).join("") || '<p class="muted">Sin comentarios todavía.</p>');
+    : (s.feedback.map((f) => `<div><span style="color:var(--fg)"><a href="${esc(f.link)}" target="_blank" rel="noopener">${esc(f.message)}</a><br><small class="muted">${esc(f.name ?? "Invitado")}${f.email ? " · " + esc(f.email) : ""} · ${new Date(f.lastSeen).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}</small></span></div>`).join("") || '<p class="muted">Sin comentarios todavía.</p>');
   $("langs").innerHTML = [...(s.languages || []).map((l) => `<div>Idioma ${esc(l.language)}<span>${fmt(l.installs)}</span></div>`),
     ...(s.versions || []).map((v) => `<div>Versión ${esc(v.version)}<span>${fmt(v.installs)}</span></div>`)].join("") || '<p class="muted">Sin datos todavía.</p>';
 }
 
-// One entry per day of the range, so days without anyone show as 0 instead of disappearing.
+// One entry per day of the range (Bogotá days, like the server), so days without anyone show as 0.
+const bogotaDay = (date) => date.toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
 function fillDays(points) {
   if (!points.length) return [];
   const byDay = new Map(points.map((p) => [p.day, p.installs]));
-  const end = new Date(); const out = [];
-  const first = new Date(points[0].day + "T12:00:00");
-  const start = new Date(Math.min(first, end - (days - 1) * 864e5));
-  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+  const today = bogotaDay(new Date());
+  const first = [points[0].day, bogotaDay(new Date(Date.now() - (days - 1) * 864e5))].sort()[0];
+  const out = [];
+  for (let d = new Date(first + "T12:00:00Z"); bogotaDay(d) <= today; d = new Date(d.getTime() + 864e5)) {
     const key = d.toISOString().slice(0, 10);
     out.push({ day: key, installs: byDay.get(key) ?? 0 });
   }
@@ -134,7 +135,7 @@ function fillDays(points) {
 function drawChart(raw) {
   const points = fillDays(raw);
   if (!points.length) { $("chart").innerHTML = '<p class="muted">Sin datos todavía.</p>'; return; }
-  const dayLabel = (p, opts) => new Date(p.day + "T12:00:00").toLocaleDateString("es-CO", opts);
+  const dayLabel = (p, opts) => new Date(p.day + "T12:00:00Z").toLocaleDateString("es-CO", { ...opts, timeZone: "UTC" });
   const w = 1000, h = 210, top = 26, bottom = 26, pad = 8, max = Math.max(...points.map((p) => p.installs), 1);
   const bw = (w - pad * 2) / points.length;
   const showValues = points.length <= 31;
