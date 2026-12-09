@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Memora · Dashboard</title>
+<title>Memora Dashboard</title>
 <style>
 :root { --bg: #15110f; --surface: #1c1816; --raised: #26201d; --line: #3a312c; --fg: #f3e9da; --muted: #b8ac9f; --accent: #f4a43c; --ok: #9fd18b; --warn: #ff8a7a; color-scheme: dark; }
 * { box-sizing: border-box; }
@@ -21,6 +21,14 @@ button, input { font: inherit; }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
 .kpi b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; }
 .kpi span { color: var(--muted); font-size: 13px; }
+.kpi { position: relative; }
+.kpi .grip { position: absolute; top: 8px; right: 8px; padding: 4px; line-height: 1; font-size: 15px; color: var(--muted); opacity: .4;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.kpi:hover .grip { opacity: .9; }
+.kpi.dragging { opacity: .55; outline: 2px dashed var(--accent); outline-offset: 2px; }
+.kpis.sorting, .kpis.sorting * { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+.subbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.subbar button { background: none; border: 0; color: var(--muted); font-size: 13px; cursor: pointer; text-decoration: underline; padding: 0; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .rows div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
@@ -40,7 +48,7 @@ svg text { fill: var(--muted); font-size: 11px; }
 <body>
 <main>
   <form class="login" id="login" hidden>
-    <h1>Memora · Dashboard</h1>
+    <h1>Memora Dashboard</h1>
     <p class="muted">Escribe la clave del dashboard (la que guardaste como STATS_KEY en Supabase). Se queda solo en este navegador.</p>
     <input id="key" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Clave" required>
     <label class="muted"><input type="checkbox" id="show"> Mostrar clave</label>
@@ -50,13 +58,13 @@ svg text { fill: var(--muted); font-size: 11px; }
 
   <section id="app" hidden>
     <header>
-      <h1>Memora</h1>
+      <h1>Memora Dashboard</h1>
       <div class="range" id="range">
         <button data-days="1">24 h</button><button data-days="7" class="on">7 días</button><button data-days="30">30 días</button><button data-days="90">90 días</button>
       </div>
       <button class="logout" id="logout">Salir</button>
     </header>
-    <p class="muted" id="updated"></p>
+    <div class="subbar"><p class="muted" id="updated" style="margin:0"></p><span class="muted">Arrastra las tarjetas (⠿) para ordenarlas · <button id="resetOrder" hidden>Volver al orden original</button></span></div>
     <div class="kpis" id="kpis"></div>
     <div class="panel"><h2>Personas activas por día</h2><div id="chart"></div></div>
     <div class="grid">
@@ -96,14 +104,18 @@ async function load() {
   const s = await response.json();
   $("login").hidden = true; $("app").hidden = false;
   $("updated").textContent = `Actualizado ${new Date(s.generatedAt).toLocaleString("es-CO", { timeZone: "America/Bogota" })} (hora de Bogotá)`;
-  const kpi = (n, label) => `<div class="kpi"><b>${fmt(n)}</b><span>${label}</span></div>`;
-  $("kpis").innerHTML = [
-    kpi(s.active_installs, "Personas activas"), kpi(s.photos, "Fotos tomadas"), kpi(s.videos, "Videos"),
-    kpi(s.accounts_new, `Cuentas nuevas (total ${fmt(s.accounts_total)})`), kpi(s.looks_new, `Looks publicados (total ${fmt(s.looks_total)})`),
-    kpi(s.uses_new, "Usos de looks de la comunidad"), kpi(s.favorites_new, "Favoritos"),
-    kpi(s.bursts, "Ráfagas"), kpi(s.portraits, "Retratos"), kpi(s.timers, "Temporizador"), kpi(s.pro_screen, "Pantalla Pro abierta"),
-    kpi(s.reports_new, `Reportes (ocultos por revisar: ${fmt(s.reports_open)})`),
-  ].join("");
+  const kpi = (id, n, label) => ({ id, html: `<div class="kpi" data-id="${id}"><span class="grip" title="Arrastra para mover" aria-hidden="true">⠿</span><b>${fmt(n)}</b><span>${label}</span></div>` });
+  const cards = [
+    kpi("active", s.active_installs, "Personas activas"), kpi("photos", s.photos, "Fotos tomadas"), kpi("videos", s.videos, "Videos"),
+    kpi("accounts", s.accounts_new, `Cuentas nuevas (total ${fmt(s.accounts_total)})`), kpi("looks", s.looks_new, `Looks publicados (total ${fmt(s.looks_total)})`),
+    kpi("uses", s.uses_new, "Usos de looks de la comunidad"), kpi("favorites", s.favorites_new, "Favoritos"),
+    kpi("bursts", s.bursts, "Ráfagas"), kpi("portraits", s.portraits, "Retratos"), kpi("timers", s.timers, "Temporizador"), kpi("pro", s.pro_screen, "Pantalla Pro abierta"),
+    kpi("reports", s.reports_new, `Reportes (ocultos por revisar: ${fmt(s.reports_open)})`),
+  ];
+  const order = getOrder();
+  const rank = (c) => { const i = order.indexOf(c.id); return i === -1 ? order.length + cards.indexOf(c) : i; };
+  $("kpis").innerHTML = [...cards].sort((a, b) => rank(a) - rank(b)).map((c) => c.html).join("");
+  $("resetOrder").hidden = !order.length;
   drawChart(s.daily_active || []);
   $("looks").innerHTML = (s.top_looks || []).map((l) => `<div>${esc(LOOK_NAMES[l.look] || "Look de la comunidad")}<span>${fmt(l.photos)}</span></div>`).join("") || '<p class="muted">Sin datos todavía.</p>';
   $("community").innerHTML = (s.top_community_looks || []).map((l) => `<div>${esc(l.name)}<span>${fmt(l.uses)} usos · ${fmt(l.favorites)} ★</span></div>`).join("") || '<p class="muted">Sin looks todavía.</p>';
@@ -158,6 +170,41 @@ function drawChart(raw) {
     `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="Personas activas por día">${bars}</svg>` +
     `<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Ver día por día</summary><div class="rows" style="margin-top:6px">${rows}</div></details>`;
 }
+
+// Card order: saved in this browser only.
+function getOrder() { try { return JSON.parse(localStorage.getItem("memoraKpiOrder")) || []; } catch { return []; } }
+function saveOrder() {
+  const ids = [...$("kpis").children].map((c) => c.dataset.id);
+  try { localStorage.setItem("memoraKpiOrder", JSON.stringify(ids)); } catch {}
+  $("resetOrder").hidden = false;
+}
+// Drag with the mouse anywhere on a card, or with a finger on the ⠿ handle (so the page still scrolls on the phone).
+let drag = null;
+$("kpis").addEventListener("pointerdown", (e) => {
+  const card = e.target.closest(".kpi");
+  if (!card || e.button > 0 || (e.pointerType !== "mouse" && !e.target.closest(".grip"))) return;
+  drag = { card, x: e.clientX, y: e.clientY, on: false, id: e.pointerId };
+  card.setPointerCapture(e.pointerId);
+});
+$("kpis").addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.on) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    drag.on = true; drag.card.classList.add("dragging"); $("kpis").classList.add("sorting");
+  }
+  e.preventDefault();
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(".kpi");
+  if (!over || over === drag.card) return;
+  const list = [...$("kpis").children];
+  $("kpis").insertBefore(drag.card, list.indexOf(drag.card) < list.indexOf(over) ? over.nextSibling : over);
+});
+function endDrag() {
+  if (drag?.on) { drag.card.classList.remove("dragging"); $("kpis").classList.remove("sorting"); saveOrder(); }
+  drag = null;
+}
+$("kpis").addEventListener("pointerup", endDrag);
+$("kpis").addEventListener("pointercancel", endDrag);
+$("resetOrder").addEventListener("click", () => { try { localStorage.removeItem("memoraKpiOrder"); } catch {} load(); });
 
 $("login").addEventListener("submit", (e) => { e.preventDefault(); setKey($("key").value.trim()); showError(""); load(); });
 $("show").addEventListener("change", (e) => { $("key").type = e.target.checked ? "text" : "password"; });
